@@ -34,10 +34,12 @@ Repository source is cloned into an OS temporary directory and removed on succes
 Private credentials are passed through Git's process environment as an HTTP header, not embedded
 in a clone URL.
 
-For pull requests, the webhook handler verifies the raw-body HMAC, deduplicates the GitHub delivery,
-fetches the changed-file list with a short-lived installation token, and queues the PR head SHA.
-The analyzer fetches GitHub's pull ref and limits results to changed Python paths. A completed run
-creates or updates one pull-request comment so synchronize events do not accumulate stale reports.
+For pull requests, the webhook verifies the signature, records the delivery, and queues the PR
+head SHA. The worker uses a short-lived GitHub App installation token to fetch the changed paths
+and the pull ref. It verifies the head SHA and scores only changed Python files present at that
+revision. The dashboard links to the exact analysis in the PR report. Each new revision updates
+the same GitHub comment. If delivery fails, the repository owner can retry the comment from the
+dashboard without rerunning the analysis.
 
 ## Persistence and isolation
 

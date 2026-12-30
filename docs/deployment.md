@@ -30,6 +30,20 @@ appropriate. Apply every SQL file in `backend/supabase/migrations` in numeric or
 table privileges, and verify the RLS policies with two distinct test users before production.
 The API remains the only client allowed to hold the database service credential.
 
+## GitHub App for pull requests
+
+1. Apply `003_pull_request_runs.sql` after `002` before restarting the API or worker. The migration
+   adds per-delivery history, comment status, and an owner-only read policy.
+2. In the GitHub App settings, set the webhook URL to `https://<backend-host>/webhooks/github`.
+   Set a webhook secret and subscribe to **Pull request** events. Grant **Contents** read access and
+   **Pull requests** read/write access. See [GitHub's comment API permissions](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment).
+3. Configure `GITHUB_APP_ID`, `GITHUB_WEBHOOK_SECRET`, and either `GITHUB_APP_PRIVATE_KEY` or
+   `GITHUB_APP_PRIVATE_KEY_FILE` in the backend environment. Install the App on a test repository.
+4. Sign in as the repository's personal GitHub owner and connect it in BugRisk AI. The first
+   version routes events only to that owner. Organization repositories are outside this scope.
+5. Open a PR that changes a Python file. Check **Pull request reports** in BugRisk AI, then push
+   another commit and confirm GitHub updates the existing comment.
+
 ## Smoke checks
 
 - `GET /health` returns HTTP 200.

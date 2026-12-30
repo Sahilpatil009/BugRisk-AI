@@ -153,3 +153,4 @@ class PullRequestOut(ApiModel):
     changed_files: list[str]
     created_at: datetime
     updated_at: datetime
+    comment_status: str = "UNKNOWN"

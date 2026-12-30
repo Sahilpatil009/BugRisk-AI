@@ -4,6 +4,7 @@ import math
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,8 +66,22 @@ def analyze_repository(
     changed_paths: list[str] | None = None,
     base_sha: str | None = None,
     pull_request_number: int | None = None,
+    pull_stats: dict[str, dict[str, int]] | None = None,
 ) -> RepositorySnapshot:
     with tempfile.TemporaryDirectory(prefix="bugrisk-") as directory:
+        if pull_request_number is not None:
+            if not commit_sha or changed_paths is None:
+                raise ValueError("A PR requires its head and changed paths")
+            # Fetch the base repository's pull ref, including heads from forks.
+            with Repo.init(directory) as repo:
+                repo.create_remote("origin", url)
+                with repo.git.custom_environment(**_clone_environment(token)):
+                    repo.git.fetch("origin", f"refs/pull/{pull_request_number}/head", depth=100)
+                if repo.git.rev_parse("FETCH_HEAD") != commit_sha:
+                    raise ValueError("The pull request head has changed")
+                return _analyze_clone(
+                    repo, directory, commit_sha, changed_paths, base_sha, pull_stats
+                )
         with Repo.clone_from(
             url,
             directory,
@@ -74,8 +89,6 @@ def analyze_repository(
             env=_clone_environment(token),
             multi_options=["--depth=100"],
         ) as repo:
-            if pull_request_number is not None:
-                repo.git.fetch("origin", f"pull/{pull_request_number}/head", depth=100)
             return _analyze_clone(repo, directory, commit_sha, changed_paths, base_sha)
 
 
@@ -104,27 +117,48 @@ def _analyze_clone(
     commit_sha: str | None,
     changed_paths: list[str] | None = None,
     base_sha: str | None = None,
+    pull_stats: dict[str, dict[str, int]] | None = None,
 ) -> RepositorySnapshot:
     if commit_sha:
         repo.git.checkout(commit_sha)
     head = repo.head.commit
+    root = Path(directory).resolve()
     if changed_paths is None:
-        python_paths = [path for path in Path(directory).rglob("*.py") if ".git" not in path.parts]
+        candidates = (path for path in root.rglob("*.py") if ".git" not in path.parts)
     else:
-        python_paths = [
-            Path(directory, path)
-            for path in changed_paths
-            if path.endswith(".py") and Path(directory, path).is_file()
-        ]
+        candidates = (root / path for path in changed_paths if path.endswith(".py"))
+    python_paths = [
+        path
+        for path in candidates
+        if path.is_file() and path.resolve() == path and path.is_relative_to(root)
+    ]
     if not python_paths:
-        raise ValueError("No changed Python files were found in this pull request")
+        if changed_paths is not None:
+            return RepositorySnapshot(head.hexsha, {}, [])
+        raise ValueError("No Python files were found in the selected repository")
+    if changed_paths is not None and len(python_paths) > 500:
+        raise ValueError("Pull request exceeds the 500 Python file limit")
 
     commits = list(repo.iter_commits(max_count=100))
     author_counts = Counter(str(commit.author.email or commit.author.name) for commit in commits)
     head_author = str(head.author.email or head.author.name)
-    stats = (
-        _diff_stats(repo, base_sha, head.hexsha, changed_paths) if base_sha else head.stats.files
-    )
+    stats: Mapping[str, Mapping[str, int]]
+    if pull_stats is not None:
+        stats = {
+            path.relative_to(root).as_posix(): pull_stats[path.relative_to(root).as_posix()]
+            for path in python_paths
+        }
+    elif base_sha:
+        stats = _diff_stats(repo, base_sha, head.hexsha, changed_paths)
+    else:
+        stats = {
+            str(path): {
+                "insertions": values["insertions"],
+                "deletions": values["deletions"],
+                "lines": values["lines"],
+            }
+            for path, values in head.stats.files.items()
+        }
     changes = [int(value.get("lines", 0)) for value in stats.values()]
     added = sum(int(value.get("insertions", 0)) for value in stats.values())
     deleted = sum(int(value.get("deletions", 0)) for value in stats.values())
@@ -155,7 +189,7 @@ def _analyze_clone(
     complexities: list[float] = []
     ages: list[int] = []
     for path in python_paths[:500]:
-        relative = path.relative_to(directory).as_posix()
+        relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding="utf-8", errors="ignore")
         history = list(repo.iter_commits(paths=relative, max_count=100))
         contributors = {str(commit.author.email or commit.author.name) for commit in history}

@@ -14,11 +14,12 @@ type Sort = "priority" | "complexity" | "churn" | "commits" | "name";
 
 const RiskDistribution = dynamic(() => import("@/components/charts").then((module) => module.RiskDistribution), { ssr: false, loading: () => <Skeleton className="h-64" /> });
 
-export function RepositoryClient({ repositoryId }: { repositoryId: string }) {
+export function RepositoryClient({ repositoryId, analysisId }: { repositoryId: string; analysisId?: string }) {
   const [repository, setRepository] = useState<Repository | null>(null);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [selected, setSelected] = useState<Analysis | null>(null);
-  const [files, setFiles] = useState<FileResult[]>([]);
+  const [result, setResult] = useState<{ id: string; items: FileResult[] } | null>(null);
+  const files = result && result.id === selected?.id ? result.items : [];
   const [sort, setSort] = useState<Sort>("priority");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -36,17 +37,36 @@ export function RepositoryClient({ repositoryId }: { repositoryId: string }) {
   const applyData = useCallback(({ repo, analysisData }: { repo: Repository; analysisData: Analysis[] }) => {
     setRepository(repo);
     setAnalyses(analysisData);
-    setSelected((current) => analysisData.find((item) => item.id === current?.id) ?? analysisData[0] ?? null);
-  }, []);
+    setSelected((current) => {
+      const requested = current?.id ?? analysisId;
+      return (requested ? analysisData.find((item) => item.id === requested) : analysisData[0]) ?? null;
+    });
+  }, [analysisId]);
 
   useEffect(() => {
     void fetchData().then(applyData).catch((reason: Error) => setError(reason.message)).finally(() => setLoading(false));
   }, [applyData, fetchData]);
 
   useEffect(() => {
-    if (!selected || selected.status !== "COMPLETED") return;
-    api<{ items: FileResult[] }>(`/analyses/${selected.id}/files?sort_by=${sort}&order=${sort === "name" ? "asc" : "desc"}`)
-      .then((data) => setFiles(data.items)).catch((reason: Error) => setError(reason.message));
+    if (!selected || selected.status !== "COMPLETED" || selected.change_risk_probability === null) return;
+    const controller = new AbortController();
+    const id = selected.id;
+    const path = `/analyses/${id}/files?sort_by=${sort}&order=${sort === "name" ? "asc" : "desc"}&page_size=100`;
+    async function loadFiles() {
+      const items: FileResult[] = [];
+      for (let page = 1; ; page++) {
+        const response = await api<{ items: FileResult[]; total: number }>(
+          `${path}&page=${page}`, { signal: controller.signal },
+        );
+        items.push(...response.items);
+        if (!response.items.length || items.length >= response.total) break;
+      }
+      if (!controller.signal.aborted) setResult({ id, items });
+    }
+    void loadFiles().catch((reason: Error) => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
+    return () => controller.abort();
   }, [selected, sort]);
 
   useEffect(() => {
@@ -79,11 +99,16 @@ export function RepositoryClient({ repositoryId }: { repositoryId: string }) {
       </section>
 
       {error ? <Card className="flex gap-3 bg-pink p-4 text-sm text-[#711b42]"><AlertTriangle className="shrink-0" size={18} />{error}</Card> : null}
-      {!selected ? <EmptyAnalysis /> : null}
+      {!selected && analysisId ? <Card role="alert" className="bg-pink p-6">This analysis is unavailable for this repository.</Card> : null}
+      {!selected && !analysisId ? <EmptyAnalysis /> : null}
       {selected && isActive ? <AnalysisProgress status={selected.status} /> : null}
       {selected?.status === "FAILED" ? <Card className="bg-pink p-6"><p className="font-mono text-xs font-black uppercase">Analysis failed</p><h2 className="mt-3 text-xl font-black">The worker could not complete this run.</h2><p className="mt-2 text-sm leading-6 text-[#711b42]">{selected.error_message}</p></Card> : null}
 
-      {selected?.status === "COMPLETED" ? <>
+      {selected?.status === "COMPLETED" && selected.change_risk_probability === null ? (
+        <Card className="p-6">No changed Python files to score for this revision.</Card>
+      ) : selected?.status === "COMPLETED" && result?.id !== selected.id ? (
+        error ? null : <div role="status" aria-label="Loading analysis files"><Skeleton className="h-64" /></div>
+      ) : selected?.status === "COMPLETED" ? <>
         <section className="grid gap-5 lg:grid-cols-[1.25fr_.75fr]">
           <Card className="relative overflow-hidden bg-butter p-6 sm:p-8"><div className="absolute right-5 top-5 grid size-11 place-items-center rounded-full border-2 border-ink bg-paper"><ShieldCheck size={20} /></div><p className="font-mono text-[10px] font-black uppercase tracking-[.14em] text-muted-ink">Calibrated change risk</p><div className="mt-5 flex flex-wrap items-end gap-4"><span className="text-6xl font-black tracking-[-.06em] sm:text-7xl">{percent(selected.change_risk_probability)}</span>{selected.risk_level ? <RiskBadge level={selected.risk_level} /> : null}</div><p className="mt-5 max-w-xl text-sm leading-7 text-muted-ink">This is the model&apos;s estimate for the analyzed change. File scores rank review priority and are not probabilities that individual files contain defects.</p><div className="mt-7 h-3 overflow-hidden rounded-full border-2 border-ink bg-paper"><div className="h-full border-r-2 border-ink bg-[#e89aaa]" style={{ width: percent(selected.change_risk_probability) }} /></div></Card>
           <Card className="bg-paper p-4"><RiskDistribution files={files} /><div className="grid grid-cols-4 gap-1 text-center font-mono text-[9px] font-bold text-muted-ink">{(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((level) => <div key={level}><strong className="block text-xl text-ink">{counts[level] ?? 0}</strong>{level}</div>)}</div></Card>

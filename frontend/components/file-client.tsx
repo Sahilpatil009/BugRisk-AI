@@ -21,7 +21,7 @@ export function FileClient({ repositoryId, analysisId, fileId }: { repositoryId:
 
   return (
     <div className="space-y-8">
-      <Link className="inline-flex items-center gap-2 font-mono text-xs font-bold underline decoration-2 underline-offset-4 hover:text-[#225b80]" href={`/repository/${repositoryId}`}><ArrowLeft size={15} />Back to repository</Link>
+      <Link className="inline-flex items-center gap-2 font-mono text-xs font-bold underline decoration-2 underline-offset-4 hover:text-[#225b80]" href={`/repository/${repositoryId}?analysis=${analysisId}`}><ArrowLeft size={15} />Back to analysis</Link>
       <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><p className="section-kicker">File review evidence</p><h1 className="mt-4 break-all font-mono text-2xl font-black tracking-tight sm:text-4xl">{file.file_path}</h1></div><RiskBadge level={file.risk_level} /></section>
 
       <section className="grid gap-5 lg:grid-cols-[.72fr_1.28fr]">

@@ -193,3 +193,18 @@ class PullRequest(Base):
 
     repository: Mapped[Repository] = relationship(back_populates="pull_requests")
     analysis: Mapped[Analysis | None] = relationship()
+
+
+class PullRequestRun(Base):
+    """A durable association even after the PR's latest analysis changes."""
+
+    __tablename__ = "pull_request_runs"
+    analysis_id: Mapped[str] = mapped_column(
+        ForeignKey("analyses.id", ondelete="CASCADE"), primary_key=True
+    )
+    pull_request_id: Mapped[str] = mapped_column(
+        ForeignKey("pull_requests.id", ondelete="CASCADE"), index=True
+    )
+    delivery_id: Mapped[str] = mapped_column(String(100), unique=True)
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    comment_status: Mapped[str] = mapped_column(String(16), default="PENDING")
