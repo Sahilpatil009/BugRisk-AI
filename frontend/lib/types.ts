@@ -77,6 +77,7 @@ export interface PullRequest {
   risk_score: number | null;
   risk_level: RiskLevel | null;
   changed_files: string[];
+  comment_status?: "PENDING" | "POSTED" | "FAILED" | "SKIPPED" | "UNKNOWN";
   created_at: string;
   updated_at: string;
 }

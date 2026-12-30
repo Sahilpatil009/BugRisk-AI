@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -8,15 +10,17 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import asc, desc, func, select
+from sqlalchemy import asc, desc, func, select, update
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import begin_oauth, current_user, decrypt_token, finish_oauth
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
-from .github_app import installation_token, pull_request_files, verify_webhook_signature
-from .models import Analysis, FileResult, PullRequest, Repository, User, utcnow
+from .github_app import verify_webhook_signature
+from .models import Analysis, FileResult, PullRequest, PullRequestRun, Repository, User
+from .pull_requests import PullEvent, enqueue_pull_request
 from .risk import ModelService, risk_level
 from .schemas import (
     AnalysisCreate,
@@ -33,7 +37,7 @@ from .schemas import (
     UserOut,
 )
 from .seed import seed_demo
-from .services import process_analysis
+from .services import process_analysis, publish_report
 
 settings = get_settings()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -189,88 +193,68 @@ async def github_webhook(request: Request, background: BackgroundTasks, db: Db) 
     event = request.headers.get("X-GitHub-Event")
     if event == "ping":
         return {"status": "accepted", "event": "ping"}
-    payload = await request.json()
-    action = payload.get("action")
-    if event != "pull_request" or action not in {"opened", "synchronize"}:
+    if event != "pull_request":
         return {"status": "ignored", "event": event or "unknown"}
     try:
-        github_repository = payload["repository"]
-        github_pull_request = payload["pull_request"]
-        installation_id = str(payload["installation"]["id"])
-        repository_id = str(github_repository["id"])
-        number = int(payload["number"])
-        head_sha = str(github_pull_request["head"]["sha"])
-        base_sha = str(github_pull_request["base"]["sha"])
-    except (KeyError, TypeError, ValueError) as exc:
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError
+        if payload.get("action") not in ("opened", "synchronize"):
+            return {"status": "ignored", "event": event}
+        delivery = request.headers.get("X-GitHub-Delivery", "")
+        if not re.fullmatch(r"[a-zA-Z0-9-]{1,100}", delivery):
+            raise ValueError
+        pull_event = PullEvent.model_validate(payload)
+    except ValueError as exc:
         raise HTTPException(400, "Malformed pull request webhook payload") from exc
-    repository = db.scalar(
-        select(Repository)
-        .where(Repository.github_repo_id == repository_id)
-        .order_by(desc(Repository.created_at))
-    )
-    if not repository:
-        return {"status": "ignored", "event": "repository_not_connected"}
-    delivery_id = request.headers.get("X-GitHub-Delivery")
-    pull_request = db.scalar(
-        select(PullRequest).where(
-            PullRequest.repository_id == repository.id,
-            PullRequest.github_pr_number == number,
-        )
-    )
-    if pull_request and delivery_id and pull_request.last_delivery_id == delivery_id:
-        return {"status": "duplicate", "event": action}
-    token = await installation_token(settings, installation_id)
-    changed_files = await pull_request_files(repository.owner, repository.name, number, token)
-    if not pull_request:
-        pull_request = PullRequest(
-            repository_id=repository.id,
-            github_pr_number=number,
-            installation_id=installation_id,
-            title=str(github_pull_request.get("title") or f"Pull request #{number}"),
-            author=str(github_pull_request.get("user", {}).get("login") or "unknown"),
-            html_url=str(github_pull_request["html_url"]),
-            base_sha=base_sha,
-            head_sha=head_sha,
-        )
-        db.add(pull_request)
-        db.flush()
-    analysis = Analysis(repository_id=repository.id, commit_sha=head_sha)
-    db.add(analysis)
-    db.flush()
-    pull_request.analysis_id = analysis.id
-    pull_request.installation_id = installation_id
-    pull_request.title = str(github_pull_request.get("title") or pull_request.title)
-    pull_request.author = str(github_pull_request.get("user", {}).get("login") or "unknown")
-    pull_request.html_url = str(github_pull_request["html_url"])
-    pull_request.base_sha = base_sha
-    pull_request.head_sha = head_sha
-    pull_request.state = str(github_pull_request.get("state") or "open")
-    pull_request.status = analysis.status
-    pull_request.risk_score = None
-    pull_request.risk_level = None
-    pull_request.changed_files = changed_files
-    pull_request.last_delivery_id = delivery_id
-    pull_request.updated_at = utcnow()
-    db.commit()
-    if settings.inline_worker:
-        background.add_task(process_analysis, analysis.id)
-    return {"status": "accepted", "event": action}
+
+    status, analysis_id = await run_in_threadpool(enqueue_pull_request, db, pull_event, delivery)
+    if analysis_id and settings.inline_worker:
+        background.add_task(process_analysis, analysis_id)
+    return {"status": status, "event": pull_event.action}
 
 
 @app.get("/repositories/{repository_id}/pull-requests", response_model=list[PullRequestOut])
-def repository_pull_requests(repository_id: str, db: Db, user: CurrentUser) -> list[PullRequest]:
+def repository_pull_requests(repository_id: str, db: Db, user: CurrentUser) -> list[PullRequestOut]:
     repository = db.scalar(
         select(Repository).where(Repository.id == repository_id, Repository.user_id == user.id)
     )
     if not repository:
         raise HTTPException(404, "Repository not found")
-    return list(
-        db.scalars(
-            select(PullRequest)
-            .where(PullRequest.repository_id == repository.id)
-            .order_by(desc(PullRequest.updated_at))
-        )
+    rows = db.execute(
+        select(PullRequest, PullRequestRun.comment_status)
+        .outerjoin(PullRequestRun, PullRequestRun.analysis_id == PullRequest.analysis_id)
+        .where(PullRequest.repository_id == repository.id)
+        .order_by(desc(PullRequest.updated_at))
     )
+    return [
+        PullRequestOut.model_validate(pr).model_copy(update={"comment_status": state or "UNKNOWN"})
+        for pr, state in rows
+    ]
+
+
+@app.post("/analyses/{analysis_id}/retry-comment", status_code=202)
+def retry_comment(
+    analysis_id: str, background: BackgroundTasks, db: Db, user: CurrentUser
+) -> dict[str, str]:
+    analysis = owned_analysis(analysis_id, db, user)
+    claimed = analysis.status == "COMPLETED" and db.scalar(
+        update(PullRequestRun)
+        .where(
+            PullRequestRun.analysis_id == analysis.id,
+            PullRequestRun.comment_status == "FAILED",
+            PullRequestRun.pull_request_id.in_(
+                select(PullRequest.id).where(PullRequest.analysis_id == analysis.id)
+            ),
+        )
+        .values(comment_status="PENDING")
+        .returning(PullRequestRun.analysis_id)
+    )
+    if not claimed:
+        raise HTTPException(409, "Only failed comments on the current report can be retried")
+    db.commit()
+    background.add_task(publish_report, analysis.id)
+    return {"status": "accepted"}
 
 
 @app.get("/analyses", response_model=list[AnalysisOut])
@@ -351,7 +335,7 @@ def analysis_files(
         db.scalars(
             select(FileResult)
             .where(FileResult.analysis_id == analysis_id)
-            .order_by(ordering)
+            .order_by(ordering, FileResult.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
