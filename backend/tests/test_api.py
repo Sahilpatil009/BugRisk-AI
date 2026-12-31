@@ -34,6 +34,9 @@ def test_predict_validates_and_distinguishes_change_risk():
     with TestClient(app) as client:
         response = client.post("/predict", json=payload)
         assert response.status_code == 200
+        assert response.headers["server-timing"].startswith("inference;dur=")
+        repeated = client.post("/predict", json=payload)
+        assert repeated.json() == response.json()
         assert 0 <= response.json()["change_risk_probability"] <= 1
 
 
