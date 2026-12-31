@@ -1,0 +1,17 @@
+{
+  "train": {
+    "commits": 4735,
+    "buggy": 3251,
+    "commit_ids_sha256": "e70371876511c649787fbb23996413a0a718f133a12aae4a8a8cfc018b85e8d4"
+  },
+  "validation": {
+    "commits": 1579,
+    "buggy": 942,
+    "commit_ids_sha256": "c62523366991ee51171abb5ed99bc796350e57eca5b5691db364fa0c0cd17c6f"
+  },
+  "test": {
+    "commits": 1581,
+    "buggy": 669,
+    "commit_ids_sha256": "b0173ce160a525f196e430a5331399cf1ac7f2ffa3d6d1c09b923f6f606010db"
+  }
+}
