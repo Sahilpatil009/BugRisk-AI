@@ -61,7 +61,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if settings.demo_mode:
         with SessionLocal() as db:
             seed_demo(db)
-    app.state.predictor = ModelService(settings.model_path)
+    predictor = ModelService(settings.model_path)
+    await run_in_threadpool(predictor.warm_up)
+    app.state.predictor = predictor
     yield
 
 
