@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from app.models import RiskLevel
@@ -40,3 +42,18 @@ def test_demo_prediction_has_stable_contract(tmp_path):
     assert 0 <= prediction.probability <= 1
     assert prediction.model_version == "demo-heuristic-v1"
     assert len(prediction.explanations) == 5
+
+
+def test_warmup_exercises_trained_prediction_path(tmp_path, monkeypatch):
+    model_path = tmp_path / "model.joblib"
+    model_path.touch()
+    monkeypatch.setattr("app.risk.joblib.load", lambda _: {"feature_names": FEATURE_NAMES})
+    predict = Mock()
+    monkeypatch.setattr(ModelService, "predict", predict)
+
+    ModelService(model_path).warm_up()
+    predict.assert_called_once_with(dict.fromkeys(FEATURE_NAMES, 0.0) | {"files_changed": 1.0})
+
+    predict.reset_mock()
+    ModelService(tmp_path / "missing.joblib").warm_up()
+    predict.assert_not_called()

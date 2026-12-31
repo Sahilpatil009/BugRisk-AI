@@ -134,6 +134,11 @@ class ModelService:
         ]
         return Prediction(round(probability, 4), explanations, version)
 
+    def warm_up(self) -> None:
+        """Initialize inference and SHAP before a trained API process serves requests."""
+        if self.bundle is not None:
+            self.predict(dict.fromkeys(FEATURE_NAMES, 0.0) | {"files_changed": 1.0})
+
     def _shap_values(self, model: Any, row: np.ndarray) -> np.ndarray:
         try:
             import shap  # type: ignore[import-untyped]
