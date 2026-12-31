@@ -21,6 +21,7 @@ from .database import Base, SessionLocal, engine, get_db
 from .github_app import verify_webhook_signature
 from .models import Analysis, FileResult, PullRequest, PullRequestRun, Repository, User
 from .pull_requests import PullEvent, enqueue_pull_request
+from .reliability import repository_reliability
 from .risk import ModelService, risk_level
 from .schemas import (
     AnalysisCreate,
@@ -34,6 +35,7 @@ from .schemas import (
     PullRequestOut,
     RepositoryConnect,
     RepositoryOut,
+    RepositoryReliability,
     UserOut,
 )
 from .seed import seed_demo
@@ -214,13 +216,24 @@ async def github_webhook(request: Request, background: BackgroundTasks, db: Db) 
     return {"status": status, "event": pull_event.action}
 
 
-@app.get("/repositories/{repository_id}/pull-requests", response_model=list[PullRequestOut])
-def repository_pull_requests(repository_id: str, db: Db, user: CurrentUser) -> list[PullRequestOut]:
+def owned_repository(repository_id: str, db: Session, user: User) -> Repository:
     repository = db.scalar(
         select(Repository).where(Repository.id == repository_id, Repository.user_id == user.id)
     )
     if not repository:
         raise HTTPException(404, "Repository not found")
+    return repository
+
+
+@app.get("/repositories/{repository_id}/reliability", response_model=RepositoryReliability)
+def reliability(repository_id: str, db: Db, user: CurrentUser) -> RepositoryReliability:
+    repository = owned_repository(repository_id, db, user)
+    return repository_reliability(db, repository.id)
+
+
+@app.get("/repositories/{repository_id}/pull-requests", response_model=list[PullRequestOut])
+def repository_pull_requests(repository_id: str, db: Db, user: CurrentUser) -> list[PullRequestOut]:
+    repository = owned_repository(repository_id, db, user)
     rows = db.execute(
         select(PullRequest, PullRequestRun.comment_status)
         .outerjoin(PullRequestRun, PullRequestRun.analysis_id == PullRequest.analysis_id)
