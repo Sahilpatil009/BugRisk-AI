@@ -24,36 +24,48 @@ export function DashboardClient() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
     async function loadDashboard() {
+      let repoData: Repository[];
       try {
-        const githubRequest = api<GitHubRepository[]>("/repositories/github")
-          .then((data) => ({ data, error: null }))
-          .catch((reason: unknown) => ({
-            data: [] as GitHubRepository[],
-            error: reason instanceof Error ? reason.message : "GitHub repositories are unavailable",
-          }));
-        const [repoData, analysisData, githubResult] = await Promise.all([
-          api<Repository[]>("/repositories"),
-          api<Analysis[]>("/analyses"),
-          githubRequest,
+        const [connected, analysisData] = await Promise.all([
+          api<Repository[]>("/repositories", { signal }),
+          api<Analysis[]>("/analyses", { signal }),
         ]);
+        if (signal.aborted) return;
+        repoData = connected;
         setRepositories(repoData);
         setAnalyses(analysisData);
-        setGithubRepositories(githubResult.data);
-        setGithubError(githubResult.error);
-        const firstUnconnected = githubResult.data.find(
+      } catch (reason) {
+        if (!signal.aborted) {
+          setError(reason instanceof Error ? reason.message : "Dashboard unavailable");
+        }
+        return;
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+
+      try {
+        const available = await api<GitHubRepository[]>("/repositories/github", { signal });
+        if (signal.aborted) return;
+        setGithubRepositories(available);
+        const firstUnconnected = available.find(
           (candidate) => !repoData.some((item) => item.github_repo_id === candidate.github_repo_id),
         );
-        setSelectedRepositoryId(firstUnconnected?.github_repo_id ?? githubResult.data[0]?.github_repo_id ?? "");
+        setSelectedRepositoryId(firstUnconnected?.github_repo_id ?? available[0]?.github_repo_id ?? "");
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Dashboard unavailable");
+        if (!signal.aborted) {
+          setGithubError(reason instanceof Error ? reason.message : "GitHub repositories are unavailable");
+        }
       } finally {
-        setGithubLoading(false);
-        setLoading(false);
+        if (!signal.aborted) setGithubLoading(false);
       }
     }
 
     void loadDashboard();
+    return () => controller.abort();
   }, []);
 
   async function connectRepository() {

@@ -12,7 +12,7 @@ export function LogoutButton() {
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    api<unknown[]>("/repositories")
+    api("/auth/me")
       .then(() => setAuthenticated(true))
       .catch(() => setAuthenticated(false));
   }, []);

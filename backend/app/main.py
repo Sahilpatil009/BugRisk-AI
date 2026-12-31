@@ -3,10 +3,11 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import perf_counter
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -46,7 +47,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if (
         not settings.demo_mode
         and settings.session_secret == "local-demo-secret-change-in-production"
@@ -60,6 +61,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     if settings.demo_mode:
         with SessionLocal() as db:
             seed_demo(db)
+    app.state.predictor = ModelService(settings.model_path)
     yield
 
 
@@ -373,13 +375,19 @@ def file_detail(analysis_id: str, file_id: str, db: Db, user: CurrentUser) -> Fi
 
 
 @app.get("/models/current/metrics", response_model=ModelMetrics)
-def model_metrics(_: CurrentUser) -> dict:
-    return ModelService(settings.model_path).metrics()
+def model_metrics(request: Request, _: CurrentUser) -> dict:
+    predictor: ModelService = request.app.state.predictor
+    return predictor.metrics()
 
 
 @app.post("/predict", response_model=PredictionOut)
-def predict(payload: PredictionInput, _: CurrentUser) -> PredictionOut:
-    prediction = ModelService(settings.model_path).predict(payload.model_dump())
+def predict(
+    payload: PredictionInput, request: Request, response: Response, _: CurrentUser
+) -> PredictionOut:
+    predictor: ModelService = request.app.state.predictor
+    start = perf_counter()
+    prediction = predictor.predict(payload.model_dump())
+    response.headers["Server-Timing"] = f"inference;dur={(perf_counter() - start) * 1000:.2f}"
     return PredictionOut(
         change_risk_probability=prediction.probability,
         risk_level=risk_level(prediction.probability),

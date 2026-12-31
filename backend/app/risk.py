@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from math import exp
 from pathlib import Path
+from threading import Lock
 from typing import Any, TypedDict
 
 import joblib  # type: ignore[import-untyped]
@@ -101,6 +102,8 @@ class ModelService:
     def __init__(self, model_path: Path):
         self.model_path = model_path
         self.bundle: dict[str, Any] | None = None
+        self._explainer: Any = None
+        self._explainer_lock = Lock()
         if model_path.exists():
             loaded = joblib.load(model_path)
             if loaded.get("feature_names") != FEATURE_NAMES:
@@ -131,8 +134,7 @@ class ModelService:
         ]
         return Prediction(round(probability, 4), explanations, version)
 
-    @staticmethod
-    def _shap_values(model: Any, row: np.ndarray) -> np.ndarray:
+    def _shap_values(self, model: Any, row: np.ndarray) -> np.ndarray:
         try:
             import shap  # type: ignore[import-untyped]
 
@@ -143,7 +145,10 @@ class ModelService:
             else:
                 transformed = row
                 estimator = base_model
-            values = shap.Explainer(estimator)(transformed).values
+            with self._explainer_lock:
+                if self._explainer is None:
+                    self._explainer = shap.Explainer(estimator)
+                values = self._explainer(transformed).values
             if values.ndim == 3:
                 values = values[:, :, 1]
             return np.asarray(values[0], dtype=float)
