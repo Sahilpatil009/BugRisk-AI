@@ -56,6 +56,22 @@ class AnalysisCreate(BaseModel):
     commit_sha: str | None = Field(default=None, max_length=64, pattern=r"^[0-9a-fA-F]*$")
 
 
+class RunReliability(BaseModel):
+    total_runs: int
+    finished_runs: int
+    completed_runs: int
+    completion_rate: float | None
+    timed_runs: int
+    median_duration_seconds: float | None
+    p95_duration_seconds: float | None
+
+
+class RepositoryReliability(BaseModel):
+    window_days: int
+    all_runs: RunReliability
+    pull_request_runs: RunReliability
+
+
 class AnalysisOut(ApiModel):
     id: str
     repository_id: str

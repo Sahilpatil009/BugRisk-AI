@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { RiskBadge } from "@/components/risk-badge";
+import { ReliabilityPanel } from "@/components/reliability-panel";
 import { Button, Card, Skeleton } from "@/components/ui";
 import { api, percent } from "@/lib/api";
 import type { PullRequest, Repository } from "@/lib/types";
@@ -77,6 +78,12 @@ export function PullRequestsClient({ repositoryId }: { repositoryId: string }) {
           <Button onClick={() => void fetchData().then(applyData).catch((reason: Error) => setError(reason.message))}><RefreshCw className="mr-2" size={15} />Refresh</Button>
         </div>
       </section>
+
+      <ReliabilityPanel
+        repositoryId={repository.id}
+        scope="pull_request_runs"
+        revision={pullRequests.map(({ analysis_id, status }) => `${analysis_id}:${status}`).join(",")}
+      />
 
       {error ? <Card role="alert" className="bg-pink p-4 text-sm text-[#711b42]">{error}</Card> : null}
       {pullRequests.length === 0 ? (

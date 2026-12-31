@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { RiskBadge } from "@/components/risk-badge";
+import { ReliabilityPanel } from "@/components/reliability-panel";
 import { Button, Card, Skeleton } from "@/components/ui";
 import { api, percent } from "@/lib/api";
 import type { Analysis, FileResult, Repository } from "@/lib/types";
@@ -97,6 +98,12 @@ export function RepositoryClient({ repositoryId, analysisId }: { repositoryId: s
         <div><p className="section-kicker">{repository.owner} / {repository.default_branch}</p><h1 className="mt-4 break-words text-4xl font-black tracking-[-.04em] sm:text-5xl">{repository.name}</h1><p className="mt-3 flex items-center gap-2 font-mono text-xs text-muted-ink"><GitCommitHorizontal size={15} />{selected?.commit_sha?.slice(0, 10) ?? "No analyzed commit"}</p></div>
         <div className="flex flex-wrap gap-3"><Button asChild variant="secondary" className="h-12 px-6"><Link href={`/repository/${repository.id}/pull-requests`}><GitPullRequest className="mr-2" size={16} />Pull requests</Link></Button><Button onClick={startAnalysis} disabled={isActive} className="h-12 px-6">{isActive ? <Loader2 className="mr-2 animate-spin" size={16} /> : <Play className="mr-2" size={16} />}{isActive ? "Analysis running" : "Analyze latest commit"}</Button></div>
       </section>
+
+      <ReliabilityPanel
+        repositoryId={repository.id}
+        scope="all_runs"
+        revision={analyses.map(({ id, status }) => `${id}:${status}`).join(",")}
+      />
 
       {error ? <Card className="flex gap-3 bg-pink p-4 text-sm text-[#711b42]"><AlertTriangle className="shrink-0" size={18} />{error}</Card> : null}
       {!selected && analysisId ? <Card role="alert" className="bg-pink p-6">This analysis is unavailable for this repository.</Card> : null}
