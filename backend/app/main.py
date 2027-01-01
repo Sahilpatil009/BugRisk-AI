@@ -15,6 +15,7 @@ from sqlalchemy import asc, desc, func, select, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .auth import authenticate_prediction, begin_oauth, current_user, decrypt_token, finish_oauth
 from .config import get_settings
@@ -44,6 +45,29 @@ from .services import process_analysis, publish_report
 
 settings = get_settings()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+
+class PredictionTimingMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/predict":
+            await self.app(scope, receive, send)
+            return
+
+        start = perf_counter()
+
+        async def send_timed(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                elapsed_ms = (perf_counter() - start) * 1000
+                message["headers"] = [
+                    *message.get("headers", []),
+                    (b"server-timing", f"app;dur={elapsed_ms:.2f}".encode("ascii")),
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_timed)
 
 
 @asynccontextmanager
@@ -87,6 +111,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type"],
 )
+app.add_middleware(PredictionTimingMiddleware)
 
 
 @app.exception_handler(HTTPException)
