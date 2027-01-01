@@ -1,17 +1,18 @@
 import base64
 import hashlib
 import secrets
+from time import perf_counter
 from typing import Annotated
 from urllib.parse import urlencode
 
 import httpx
 from cryptography.fernet import Fernet
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
-from .database import get_db
+from .database import SessionLocal, get_db
 from .models import User
 
 
@@ -42,17 +43,28 @@ def ensure_demo_user(db: Session) -> User:
 
 
 def current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> User:
+    user = _authenticated_user(request, db)
+    set_rls_user(db, user.id)
+    return user
+
+
+def authenticate_prediction(request: Request, response: Response) -> None:
+    # Prediction has no repository queries, so it needs identity validation only.
+    start = perf_counter()
+    with SessionLocal() as db:
+        _authenticated_user(request, db)
+    response.headers["Server-Timing"] = f"auth;dur={(perf_counter() - start) * 1000:.2f}"
+
+
+def _authenticated_user(request: Request, db: Session) -> User:
     settings = get_settings()
     user_id = request.session.get("user_id")
     if user_id:
         user = db.get(User, user_id)
         if user:
-            set_rls_user(db, user.id)
             return user
     if settings.demo_mode:
-        user = ensure_demo_user(db)
-        set_rls_user(db, user.id)
-        return user
+        return ensure_demo_user(db)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
 
