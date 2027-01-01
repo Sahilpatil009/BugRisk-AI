@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from .auth import begin_oauth, current_user, decrypt_token, finish_oauth
+from .auth import authenticate_prediction, begin_oauth, current_user, decrypt_token, finish_oauth
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .github_app import verify_webhook_signature
@@ -382,14 +382,12 @@ def model_metrics(request: Request, _: CurrentUser) -> dict:
     return predictor.metrics()
 
 
-@app.post("/predict", response_model=PredictionOut)
-def predict(
-    payload: PredictionInput, request: Request, response: Response, _: CurrentUser
-) -> PredictionOut:
+@app.post("/predict", response_model=PredictionOut, dependencies=[Depends(authenticate_prediction)])
+def predict(payload: PredictionInput, request: Request, response: Response) -> PredictionOut:
     predictor: ModelService = request.app.state.predictor
     start = perf_counter()
     prediction = predictor.predict(payload.model_dump())
-    response.headers["Server-Timing"] = f"inference;dur={(perf_counter() - start) * 1000:.2f}"
+    response.headers.append("Server-Timing", f"inference;dur={(perf_counter() - start) * 1000:.2f}")
     return PredictionOut(
         change_risk_probability=prediction.probability,
         risk_level=risk_level(prediction.probability),

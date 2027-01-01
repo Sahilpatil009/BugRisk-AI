@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from app.config import Settings
 from app.main import app
 
 
@@ -17,7 +18,11 @@ def test_demo_story_exposes_repository_analysis_and_files():
         assert "change_risk_probability" not in files["items"][0]
 
 
-def test_predict_validates_and_distinguishes_change_risk():
+def test_predict_validates_and_distinguishes_change_risk(monkeypatch):
+    def unexpected_rls(*_args):
+        raise AssertionError("Standalone prediction does not access repository data")
+
+    monkeypatch.setattr("app.auth.set_rls_user", unexpected_rls)
     payload = {
         "lines_added": 121,
         "lines_deleted": 47,
@@ -34,10 +39,15 @@ def test_predict_validates_and_distinguishes_change_risk():
     with TestClient(app) as client:
         response = client.post("/predict", json=payload)
         assert response.status_code == 200
-        assert response.headers["server-timing"].startswith("inference;dur=")
+        assert "auth;dur=" in response.headers["server-timing"]
+        assert "inference;dur=" in response.headers["server-timing"]
         repeated = client.post("/predict", json=payload)
         assert repeated.json() == response.json()
         assert 0 <= response.json()["change_risk_probability"] <= 1
+
+    monkeypatch.setattr("app.auth.get_settings", lambda: Settings(demo_mode=False))
+    with TestClient(app) as client:
+        assert client.post("/predict", json=payload).status_code == 401
 
 
 def test_repository_connection_rejects_non_github_url():
