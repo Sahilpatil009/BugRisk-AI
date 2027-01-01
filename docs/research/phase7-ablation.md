@@ -8,6 +8,7 @@ Adding GraphSAGE reduced mean PR-AUC by **0.0022** in this configuration.
 
 [Completed Colab run](https://colab.research.google.com/drive/11gFOSwIkWp9tRVMJHG_evdHW9BfXwYda) ·
 [Reproduction notebook](../../ml/notebooks/phase7_colab.ipynb) ·
+[Full metrics JSON](phase7-ablation-full.json) ·
 [Split fingerprints](phase7-split-fingerprints.json)
 
 ## Dataset and split verification
@@ -100,7 +101,10 @@ continues to use the pinned XGBoost artifact.
    directory under `My Drive/BugRisk-Phase7/runs`. Disconnect and delete the
    Colab runtime.
 
-The original full run's `ablation.json`, `split_fingerprints.json`, report, and
-research checkpoint are in `My Drive/BugRisk-Phase7`. The JSON contains per-seed
-metrics, decision thresholds, confusion matrices, and input checksums. MLflow
-logging was skipped in the original Colab runtime because MLflow was absent.
+The full metrics JSON is a byte-for-byte copy of the original Colab
+`ablation.json`. Its SHA-256 is
+`8b90e0c9be43433b7f4d21e17b40efe657aed21d00bbf3393c2565b33fb288d6`.
+It contains all 15 per-seed results, decision thresholds, confusion matrices,
+and input checksums. Its `phase6_split_counts` matches the checked-in split
+fingerprints. The original research checkpoint is in `My Drive/BugRisk-Phase7`.
+The original Colab runtime skipped MLflow logging because MLflow was absent.
