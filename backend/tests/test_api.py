@@ -1,6 +1,10 @@
+import pytest
+from fastapi import HTTPException, Request, Response
 from fastapi.testclient import TestClient
 
+from app.auth import authenticate_prediction, ensure_demo_user
 from app.config import Settings
+from app.database import SessionLocal
 from app.main import app
 
 
@@ -41,6 +45,7 @@ def test_predict_validates_and_distinguishes_change_risk(monkeypatch):
         assert response.status_code == 200
         assert "auth;dur=" in response.headers["server-timing"]
         assert "inference;dur=" in response.headers["server-timing"]
+        assert "app;dur=" in response.headers["server-timing"]
         repeated = client.post("/predict", json=payload)
         assert repeated.json() == response.json()
         assert 0 <= response.json()["change_risk_probability"] <= 1
@@ -62,3 +67,19 @@ def test_repository_connection_rejects_non_github_url():
             },
         )
         assert response.status_code == 422
+
+
+def test_prediction_read_requires_an_existing_session_user(monkeypatch):
+    monkeypatch.setattr("app.auth.get_settings", lambda: Settings(demo_mode=False))
+    with SessionLocal() as db:
+        user_id = ensure_demo_user(db).id
+
+    response = Response()
+    authenticate_prediction(Request({"type": "http", "session": {"user_id": user_id}}), response)
+    assert "db_user;dur=" in response.headers["server-timing"]
+
+    with pytest.raises(HTTPException) as error:
+        authenticate_prediction(
+            Request({"type": "http", "session": {"user_id": "missing-user"}}), Response()
+        )
+    assert error.value.status_code == 401

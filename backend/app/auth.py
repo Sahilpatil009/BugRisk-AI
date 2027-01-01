@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
-from .database import SessionLocal, get_db
+from .database import SessionLocal, get_db, prediction_read_engine
 from .models import User
 
 
@@ -51,9 +51,28 @@ def current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> U
 def authenticate_prediction(request: Request, response: Response) -> None:
     # Prediction has no repository queries, so it needs identity validation only.
     start = perf_counter()
-    with SessionLocal() as db:
-        _authenticated_user(request, db)
-    response.headers["Server-Timing"] = f"auth;dur={(perf_counter() - start) * 1000:.2f}"
+    user_id = request.session.get("user_id")
+    found = False
+    if user_id:
+        with prediction_read_engine.connect() as connection:
+            checked_out = perf_counter()
+            found = connection.scalar(select(User.id).where(User.id == user_id)) is not None
+            selected = perf_counter()
+        released = perf_counter()
+        response.headers.append(
+            "Server-Timing",
+            f"db_checkout;dur={(checked_out - start) * 1000:.2f}, "
+            f"db_user;dur={(selected - checked_out) * 1000:.2f}, "
+            f"db_release;dur={(released - selected) * 1000:.2f}",
+        )
+    if not found:
+        if not get_settings().demo_mode:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
+            )
+        with SessionLocal() as db:
+            ensure_demo_user(db)
+    response.headers.append("Server-Timing", f"auth;dur={(perf_counter() - start) * 1000:.2f}")
 
 
 def _authenticated_user(request: Request, db: Session) -> User:
