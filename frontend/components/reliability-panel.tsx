@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { Button, Card } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 
 type RunReliability = {
   total_runs: number;
@@ -22,6 +22,22 @@ type RepositoryReliability = {
   pull_request_runs: RunReliability;
 };
 
+type AdoptionMetrics = {
+  window_days: number;
+  active_repositories: number;
+  repositories_with_completed_pr_analysis: number;
+  pr_analysis_adoption_rate: number | null;
+  users_with_completed_manual_analysis: number;
+  returning_users: number;
+};
+
+function formatRate(rate: number | null | undefined) {
+  return rate == null ? "—" : new Intl.NumberFormat(undefined, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  }).format(rate);
+}
+
 function formatDuration(seconds: number | null) {
   if (seconds === null) return "—";
   if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;
@@ -38,6 +54,8 @@ export function ReliabilityPanel({ repositoryId, scope, revision }: {
 }) {
   const headingId = useId();
   const [metrics, setMetrics] = useState<RepositoryReliability | null>(null);
+  const [adoption, setAdoption] = useState<AdoptionMetrics | null>(null);
+  const [adoptionFailed, setAdoptionFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
@@ -53,16 +71,27 @@ export function ReliabilityPanel({ repositoryId, scope, revision }: {
     }).catch(() => {
       if (!request.signal.aborted) setFailed(true);
     });
+    void api<AdoptionMetrics>("/metrics/adoption", {
+      signal: request.signal,
+      cache: "no-store",
+    }).then((data) => {
+      if (request.signal.aborted) return;
+      setAdoption(data);
+      setAdoptionFailed(false);
+    }).catch((error: unknown) => {
+      if (request.signal.aborted) return;
+      setAdoption(null);
+      setAdoptionFailed(!(error instanceof ApiError && [401, 403, 404].includes(error.status)));
+    });
     return () => request.abort();
   }, [repositoryId, revision, refresh]);
 
   const stats = metrics?.[scope];
   const prOnly = scope === "pull_request_runs";
-  const rate = stats?.completion_rate;
   const tiles = stats && metrics ? [
     {
       label: "Completion rate",
-      value: rate == null ? "—" : new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(rate),
+      value: formatRate(stats.completion_rate),
       detail: stats.finished_runs ? `${stats.completed_runs} of ${stats.finished_runs} finished runs` : "No finished runs",
     },
     { label: "Median duration", value: formatDuration(stats.median_duration_seconds) },
@@ -101,6 +130,32 @@ export function ReliabilityPanel({ repositoryId, scope, revision }: {
                 : "No completed runs with timing data."}
             </p>
           </>
+        )}
+        {adoptionFailed && <p role="status" className="mt-4 text-sm">Unable to load adoption metrics.</p>}
+        {adoption && (
+          <div className="mt-5 border-t-2 border-ink pt-4">
+            <h3 className="font-black">Product adoption</h3>
+            <p className="mt-1 text-sm text-muted-ink">Last {adoption.window_days} days · Across all repositories</p>
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 rounded-lg border-2 border-ink bg-paper p-3">
+                <dt className="text-sm font-bold">PR analysis adoption</dt>
+                <dd className="mt-1 font-mono text-2xl font-black">{formatRate(adoption.pr_analysis_adoption_rate)}</dd>
+                <dd className="mt-1 text-xs text-muted-ink">
+                  {adoption.active_repositories
+                    ? `${adoption.repositories_with_completed_pr_analysis.toLocaleString()} of ${adoption.active_repositories.toLocaleString()} active repositories completed a PR analysis`
+                    : "No repositories started an analysis"}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-lg border-2 border-ink bg-paper p-3">
+                <dt className="text-sm font-bold">Returning users</dt>
+                <dd className="mt-1 font-mono text-2xl font-black">{adoption.returning_users.toLocaleString()}</dd>
+                <dd className="mt-1 text-xs text-muted-ink">
+                  {adoption.users_with_completed_manual_analysis.toLocaleString()} users completed a manual analysis.
+                  Returning users analyzed different repositories on different UTC dates.
+                </dd>
+              </div>
+            </dl>
+          </div>
         )}
       </Card>
     </section>

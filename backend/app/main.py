@@ -11,7 +11,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import asc, desc, func, select, update
+from sqlalchemy import asc, desc, func, select, text, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -23,9 +23,10 @@ from .database import Base, SessionLocal, engine, get_db
 from .github_app import verify_webhook_signature
 from .models import Analysis, FileResult, PullRequest, PullRequestRun, Repository, User
 from .pull_requests import PullEvent, enqueue_pull_request
-from .reliability import repository_reliability
+from .reliability import adoption_metrics, repository_reliability
 from .risk import ModelService, risk_level
 from .schemas import (
+    AdoptionMetrics,
     AnalysisCreate,
     AnalysisOut,
     Explanation,
@@ -258,6 +259,22 @@ def owned_repository(repository_id: str, db: Session, user: User) -> Repository:
 def reliability(repository_id: str, db: Db, user: CurrentUser) -> RepositoryReliability:
     repository = owned_repository(repository_id, db, user)
     return repository_reliability(db, repository.id)
+
+
+@app.get("/metrics/adoption", response_model=AdoptionMetrics)
+def product_adoption(db: Db, user: CurrentUser, response: Response) -> AdoptionMetrics:
+    allowed_ids = {value.strip() for value in settings.adoption_admin_github_ids.split(",")}
+    if (
+        not user.github_id.isascii()
+        or not user.github_id.isdecimal()
+        or user.github_id not in allowed_ids
+    ):
+        raise HTTPException(status_code=403, detail="Adoption metrics access is restricted")
+    if db.get_bind().dialect.name == "postgresql":
+        # This fails if the database role is subject to RLS. It never bypasses a policy.
+        db.execute(text("SET LOCAL row_security = off"))
+    response.headers["Cache-Control"] = "private, no-store"
+    return adoption_metrics(db)
 
 
 @app.get("/repositories/{repository_id}/pull-requests", response_model=list[PullRequestOut])

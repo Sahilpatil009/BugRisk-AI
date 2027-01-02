@@ -44,10 +44,30 @@ dashboard without rerunning the analysis.
 ## Persistence and isolation
 
 SQLite provides a credential-free demo. Production uses `DATABASE_URL` with PostgreSQL/Supabase.
-Every API query includes the authenticated user owner condition. The SQL migration additionally
-enables RLS based on the transaction-local `app.current_user_id`; a trusted backend service role
-may bypass RLS for OAuth bootstrap and worker processing while API ownership checks remain
-mandatory.
+Repository and analysis detail queries include the authenticated user owner condition.
+The SQL migration additionally enables RLS based on the transaction-local
+`app.current_user_id`. A trusted backend service role may bypass RLS for OAuth bootstrap
+and worker processing while API ownership checks remain mandatory.
+
+## Product adoption metrics
+
+The reliability panel shows aggregate product adoption to GitHub accounts allowlisted by the
+backend. Both figures cover analyses queued in the rolling 30-day UTC window and exclude the
+demo account.
+
+- **PR analysis adoption** is the number of unique GitHub repositories with a completed PR
+  analysis divided by the number with any analysis created in the window, regardless of its
+  current status. Multiple installations, users, and PR revisions do not increase the
+  repository count. The panel shows a dash when there are no active repositories.
+- **Returning users** counts owners with completed manual analyses of different GitHub
+  repositories on different UTC dates within the window. The panel also shows the total users
+  with a completed manual analysis. Repository ownership and persisted PR-run links provide
+  attribution and exclude automated runs. The app does not persist login or session history,
+  so this is a repeat analysis measure and cannot establish a return visit or a new login.
+  Both qualifying runs must be in the window.
+
+The API returns aggregate counts only and requires the existing trusted PostgreSQL role used
+by the worker. Repository access and RLS policies are unchanged.
 
 ## Provider-neutral recommendation extension
 

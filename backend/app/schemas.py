@@ -72,6 +72,15 @@ class RepositoryReliability(BaseModel):
     pull_request_runs: RunReliability
 
 
+class AdoptionMetrics(BaseModel):
+    window_days: int
+    active_repositories: int
+    repositories_with_completed_pr_analysis: int
+    pr_analysis_adoption_rate: float | None
+    users_with_completed_manual_analysis: int
+    returning_users: int
+
+
 class AnalysisOut(ApiModel):
     id: str
     repository_id: str
