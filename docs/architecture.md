@@ -52,7 +52,7 @@ and worker processing while API ownership checks remain mandatory.
 ## Product adoption metrics
 
 The reliability panel shows aggregate product adoption to GitHub accounts allowlisted by the
-backend. Both figures cover analyses queued in the rolling 30-day UTC window and exclude the
+backend. All figures cover analyses queued in the rolling 30-day UTC window and exclude the
 demo account.
 
 - **PR analysis adoption** is the number of unique GitHub repositories with a completed PR
@@ -65,6 +65,12 @@ demo account.
   attribution and exclude automated runs. The app does not persist login or session history,
   so this is a repeat analysis measure and cannot establish a return visit or a new login.
   Both qualifying runs must be in the window.
+- **Distinct repositories analyzed** counts GitHub repository IDs with a completed analysis.
+- **Distinct PRs analyzed** counts GitHub repository ID and PR number pairs with a completed
+  analysis, including historical revisions and legacy PR links.
+- **High-priority files flagged** counts GitHub repository ID and file path pairs that received
+  a High or Critical priority in any completed analysis. Repeat runs and duplicate repository
+  connections count once. Renamed paths count separately.
 
 The API returns aggregate counts only and requires the existing trusted PostgreSQL role used
 by the worker. Repository access and RLS policies are unchanged.

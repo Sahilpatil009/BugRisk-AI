@@ -72,6 +72,12 @@ class RepositoryReliability(BaseModel):
     pull_request_runs: RunReliability
 
 
+class ProductReporting(BaseModel):
+    repositories_analyzed: int
+    pull_requests_analyzed: int
+    high_priority_files_flagged: int
+
+
 class AdoptionMetrics(BaseModel):
     window_days: int
     active_repositories: int
@@ -79,6 +85,7 @@ class AdoptionMetrics(BaseModel):
     pr_analysis_adoption_rate: float | None
     users_with_completed_manual_analysis: int
     returning_users: int
+    reporting: ProductReporting
 
 
 class AnalysisOut(ApiModel):

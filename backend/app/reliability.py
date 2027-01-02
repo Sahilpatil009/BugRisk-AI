@@ -5,8 +5,18 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from .models import Analysis, AnalysisStatus, PullRequest, PullRequestRun, Repository, User, utcnow
-from .schemas import AdoptionMetrics, RepositoryReliability, RunReliability
+from .models import (
+    Analysis,
+    AnalysisStatus,
+    FileResult,
+    PullRequest,
+    PullRequestRun,
+    Repository,
+    RiskLevel,
+    User,
+    utcnow,
+)
+from .schemas import AdoptionMetrics, ProductReporting, RepositoryReliability, RunReliability
 
 WINDOW_DAYS = 30
 
@@ -100,10 +110,11 @@ def adoption_metrics(db: Session) -> AdoptionMetrics:
         .where(_analysis_window(utcnow()), User.github_id != "demo-user")
     )
     repo_key = Repository.github_repo_id.distinct()
-    active, adopted = db.execute(
+    active, adopted, repositories_analyzed = db.execute(
         runs.with_only_columns(
             func.count(repo_key),
             func.count(repo_key).filter(completed, is_pr),
+            func.count(repo_key).filter(completed),
         )
     ).one()
     manual = db.execute(
@@ -121,6 +132,38 @@ def adoption_metrics(db: Session) -> AdoptionMetrics:
     returning = sum(
         repos > 1 and _utc_date(first) != _utc_date(last) for _, repos, first, last in manual
     )
+    completed_runs = (
+        runs.with_only_columns(Analysis.id, Analysis.repository_id, Repository.github_repo_id)
+        .where(completed)
+        .cte("completed_runs")
+    )
+    pr_keys = select(completed_runs.c.github_repo_id, PullRequest.github_pr_number)
+    current_prs = pr_keys.join(
+        PullRequest,
+        (PullRequest.repository_id == completed_runs.c.repository_id)
+        & (PullRequest.analysis_id == completed_runs.c.id),
+    )
+    historical_prs = pr_keys.join(
+        PullRequestRun, PullRequestRun.analysis_id == completed_runs.c.id
+    ).join(
+        PullRequest,
+        (PullRequest.id == PullRequestRun.pull_request_id)
+        & (PullRequest.repository_id == completed_runs.c.repository_id),
+    )
+    distinct_prs = current_prs.union(historical_prs).subquery()
+    flagged_files = (
+        select(completed_runs.c.github_repo_id, FileResult.file_path)
+        .join(FileResult, FileResult.analysis_id == completed_runs.c.id)
+        .where(FileResult.risk_level.in_((RiskLevel.HIGH, RiskLevel.CRITICAL)))
+        .distinct()
+        .subquery()
+    )
+    pull_requests_analyzed, high_priority_files_flagged = db.execute(
+        select(
+            select(func.count()).select_from(distinct_prs).scalar_subquery(),
+            select(func.count()).select_from(flagged_files).scalar_subquery(),
+        )
+    ).one()
     return AdoptionMetrics(
         window_days=WINDOW_DAYS,
         active_repositories=active,
@@ -128,4 +171,9 @@ def adoption_metrics(db: Session) -> AdoptionMetrics:
         pr_analysis_adoption_rate=adopted / active if active else None,
         users_with_completed_manual_analysis=len(manual),
         returning_users=returning,
+        reporting=ProductReporting(
+            repositories_analyzed=repositories_analyzed,
+            pull_requests_analyzed=pull_requests_analyzed,
+            high_priority_files_flagged=high_priority_files_flagged,
+        ),
     )

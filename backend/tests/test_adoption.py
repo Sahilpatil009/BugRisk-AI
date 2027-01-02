@@ -11,7 +11,16 @@ from sqlalchemy.orm import Session
 from app.auth import ensure_demo_user
 from app.database import Base, get_db
 from app.main import app, settings
-from app.models import Analysis, AnalysisStatus, PullRequest, PullRequestRun, Repository, User
+from app.models import (
+    Analysis,
+    AnalysisStatus,
+    FileResult,
+    PullRequest,
+    PullRequestRun,
+    Repository,
+    RiskLevel,
+    User,
+)
 from app.reliability import adoption_metrics
 
 
@@ -33,6 +42,7 @@ def test_adoption_window_and_access(tmp_path, monkeypatch):
         empty = adoption_metrics(db)
         assert empty.pr_analysis_adoption_rate is None
         assert empty.active_repositories == empty.returning_users == 0
+        assert set(empty.reporting.model_dump().values()) == {0}
 
         def account(github_id):
             user = User(github_id=github_id, github_username=f"user-{github_id}")
@@ -89,31 +99,52 @@ def test_adoption_window_and_access(tmp_path, monkeypatch):
         repo_a, repo_b = (repository(admin, key) for key in ("a", "b"))
         # Both UTC dates and repositories differ somewhere, even though the
         # first and last runs are on the same repository.
-        run(repo_a, 30)
+        first_a = run(repo_a, 30)
         run(repo_b, 30)
-        run(repo_a, 1)
+        latest_a = run(repo_a, 1)
         link_pr(repo_b, run(repo_b, 1, AnalysisStatus.FAILED), run(repo_b, 2))
 
         same_day = account("1002")
         shared_a, repo_c = (repository(same_day, key) for key in ("a", "c"))
         run(shared_a, 2)
         run(repo_c, 2, hours=4)
-        link_pr(shared_a, run(shared_a, 1))  # Legacy link, with no run history.
+        shared_a_pr = run(shared_a, 1)
+        link_pr(shared_a, shared_a_pr)  # Legacy link, with no run history.
 
         automation = account("1003")
         shared_b, repo_d = (repository(automation, key) for key in ("b", "d"))
         run(shared_b, 2)
         run(shared_b, 3)
-        link_pr(repo_d, run(repo_d, 1, AnalysisStatus.FAILED), run(repo_d, 31))
+        failed = run(repo_d, 1, AnalysisStatus.FAILED)
+        link_pr(repo_d, failed, run(repo_d, 31))
         run(repo_d, 1, AnalysisStatus.QUEUED)
         out_of_window = repository(automation, "out-of-window")
         run(out_of_window, 31)
-        run(out_of_window, -1)
+        future = run(out_of_window, -1)
 
         pr_only_repo = repository(account("1004"), "e")
-        link_pr(pr_only_repo, run(pr_only_repo, 1))
+        pr_only = run(pr_only_repo, 1)
+        link_pr(pr_only_repo, pr_only, pr_only)
+        # The same GitHub PR through a second owner's connection.
+        link_pr(shared_b, run(shared_b, 1))
         demo_repo = repository(ensure_demo_user(db), "demo-fixture")
-        link_pr(demo_repo, run(demo_repo, 1))
+        demo_run = run(demo_repo, 1)
+        link_pr(demo_repo, demo_run)
+        db.add_all(
+            FileResult(
+                analysis_id=analysis.id, file_path=path, file_priority_score=90, risk_level=level
+            )
+            for analysis, path, level in (
+                (first_a, "shared.py", RiskLevel.HIGH),
+                (latest_a, "shared.py", RiskLevel.LOW),
+                (shared_a_pr, "shared.py", RiskLevel.CRITICAL),
+                (pr_only, "shared.py", RiskLevel.CRITICAL),
+                (latest_a, "medium.py", RiskLevel.MEDIUM),
+                (failed, "failed.py", RiskLevel.HIGH),
+                (future, "future.py", RiskLevel.HIGH),
+                (demo_run, "demo.py", RiskLevel.HIGH),
+            )
+        )
 
         admin_id, non_admin_id = admin.id, same_day.id
         db.commit()
@@ -140,6 +171,11 @@ def test_adoption_window_and_access(tmp_path, monkeypatch):
             "pr_analysis_adoption_rate": 0.6,
             "users_with_completed_manual_analysis": 3,
             "returning_users": 1,
+            "reporting": {
+                "repositories_analyzed": 4,
+                "pull_requests_analyzed": 3,
+                "high_priority_files_flagged": 2,
+            },
         }
         monkeypatch.setattr(settings, "adoption_admin_github_ids", "")
         assert client.get("/metrics/adoption").status_code == 403
