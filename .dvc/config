@@ -1,0 +1,4 @@
+[core]
+    remote = research
+['remote "research"']
+    url = gdrive://17sx3e3zJOi2ceI1IPFAcPl4f_k1KpeGI
