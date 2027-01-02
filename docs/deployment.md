@@ -28,6 +28,11 @@ and stronger process isolation.
 Use the direct PostgreSQL connection for migrations and the pooled connection for runtime where
 appropriate. Apply every SQL file in `backend/supabase/migrations` in numeric order, grant only the required
 table privileges, and verify the RLS policies with two distinct test users before production.
+
+To reveal the product adoption section in the reliability panel, set the backend-only
+`ADOPTION_ADMIN_GITHUB_IDS` to a comma-separated list of numeric GitHub account IDs.
+Leave it empty to disable access. The endpoint requires the existing trusted API/worker
+database role and returns aggregate totals. See [metric definitions](architecture.md#product-adoption-metrics).
 The API remains the only client allowed to hold the database service credential.
 
 ## GitHub App for pull requests

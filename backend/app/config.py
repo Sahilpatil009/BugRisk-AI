@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     github_app_private_key: str | None = None
     github_app_private_key_file: Path | None = None
     github_webhook_secret: str | None = None
+    adoption_admin_github_ids: str = ""
     demo_mode: bool = True
     inline_worker: bool = True
     model_path: Path = Field(default=Path("../ml/artifacts/bugrisk_model.joblib"))
