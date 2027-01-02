@@ -3,6 +3,7 @@ from statistics import median, quantiles
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from .models import Analysis, AnalysisStatus, PullRequest, PullRequestRun, Repository, User, utcnow
 from .schemas import AdoptionMetrics, RepositoryReliability, RunReliability
@@ -10,7 +11,7 @@ from .schemas import AdoptionMetrics, RepositoryReliability, RunReliability
 WINDOW_DAYS = 30
 
 
-def _is_pr_analysis():
+def _is_pr_analysis() -> ColumnElement[bool]:
     # Include historical runs as well as any legacy PR's current analysis.
     historical_pr = (
         select(PullRequestRun.analysis_id)
@@ -32,7 +33,7 @@ def _is_pr_analysis():
     return or_(historical_pr, current_pr)
 
 
-def _analysis_window(now: datetime):
+def _analysis_window(now: datetime) -> ColumnElement[bool]:
     return Analysis.created_at.between(now - timedelta(days=WINDOW_DAYS), now)
 
 
