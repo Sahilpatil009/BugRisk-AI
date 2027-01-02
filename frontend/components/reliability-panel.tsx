@@ -29,6 +29,11 @@ type AdoptionMetrics = {
   pr_analysis_adoption_rate: number | null;
   users_with_completed_manual_analysis: number;
   returning_users: number;
+  reporting?: {
+    repositories_analyzed: number;
+    pull_requests_analyzed: number;
+    high_priority_files_flagged: number;
+  };
 };
 
 function formatRate(rate: number | null | undefined) {
@@ -87,6 +92,12 @@ export function ReliabilityPanel({ repositoryId, scope, revision }: {
   }, [repositoryId, revision, refresh]);
 
   const stats = metrics?.[scope];
+  const reporting = adoption?.reporting;
+  const reportTiles = reporting ? [
+    { label: "Distinct repositories analyzed", value: reporting.repositories_analyzed },
+    { label: "Distinct PRs analyzed", value: reporting.pull_requests_analyzed },
+    { label: "High-priority files flagged", value: reporting.high_priority_files_flagged },
+  ] : [];
   const prOnly = scope === "pull_request_runs";
   const tiles = stats && metrics ? [
     {
@@ -155,6 +166,22 @@ export function ReliabilityPanel({ repositoryId, scope, revision }: {
                 </dd>
               </div>
             </dl>
+            {reporting && (
+              <>
+                <h4 className="mt-5 text-sm font-black">Product-wide totals</h4>
+                <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+                  {reportTiles.map(({ label, value }) => (
+                    <div key={label} className="min-w-0 rounded-lg border-2 border-ink bg-paper p-3">
+                      <dt className="text-sm font-bold">{label}</dt>
+                      <dd className="mt-1 break-words font-mono text-2xl font-black">{value.toLocaleString()}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="mt-3 text-xs text-muted-ink">
+                  Counts use completed analyses. A file counts once per repository if any run flagged it as High or Critical.
+                </p>
+              </>
+            )}
           </div>
         )}
       </Card>
