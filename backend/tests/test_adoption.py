@@ -1,5 +1,6 @@
 import base64
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -123,7 +124,8 @@ def test_adoption_window_and_access(tmp_path, monkeypatch):
             "session", TimestampSigner(settings.session_secret).sign(payload).decode()
         )
 
-    with TestClient(app, base_url="https://testserver") as client:
+    # This endpoint needs only the seeded test database, not model startup.
+    with closing(TestClient(app, base_url="https://testserver")) as client:
         assert client.get("/metrics/adoption").status_code == 401
         sign_in(client, non_admin_id)
         assert client.get("/metrics/adoption").status_code == 403
